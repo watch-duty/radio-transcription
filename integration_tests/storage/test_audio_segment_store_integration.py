@@ -435,6 +435,64 @@ class TestListAudioSegmentsFilters:
         assert res3.segments[0].id == test_segments["segment_no_alert"].id
 
 
+@pytest.mark.parametrize("order", [SortOrder.DESC, SortOrder.ASC])
+async def test_list_pages_across_feeds_with_tied_timestamps(
+    store: AudioSegmentStore, db_pool: asyncpg.Pool, order: SortOrder
+) -> None:
+    """Keyset pages over several feeds match one global (end_ts, id) order.
+
+    Ties on end_timestamp across and within feeds exercise the id
+    tie-break in the cursor, and the duplicated feed id must not
+    duplicate rows.
+    """
+    feed_a = await create_feed(db_pool)
+    feed_b = await create_feed(db_pool)
+    other_feed = await create_feed(db_pool)
+    base = datetime.datetime(2026, 1, 1, 10, 0, 0, tzinfo=datetime.UTC)
+    # (feed, minute offset): minute 1 appears three times, twice in feed_a.
+    layout = [
+        (feed_a, 0),
+        (feed_b, 1),
+        (feed_a, 1),
+        (feed_a, 1),
+        (feed_b, 2),
+        (feed_a, 3),
+        (other_feed, 2),
+    ]
+    created = []
+    for feed_id, minute in layout:
+        end_ts = base + datetime.timedelta(minutes=minute)
+        segment = await store.create_audio_segment(
+            segment_id=str(uuid.uuid4()),
+            feed_id=str(feed_id),
+            classification=AudioClassification.SPEECH,
+            start_timestamp=end_ts - datetime.timedelta(seconds=30),
+            end_timestamp=end_ts,
+            source_audio_uris=["gs://bucket/s.ogg"],
+            missing_prior_context=False,
+            missing_post_context=False,
+        )
+        if feed_id != other_feed:
+            created.append((end_ts, uuid.UUID(segment.id)))
+    expected = [
+        str(uid) for _, uid in sorted(created, reverse=order == SortOrder.DESC)
+    ]
+
+    feed_ids = [str(feed_a), str(feed_b), str(feed_a)]
+    seen: list[str] = []
+    next_token = None
+    for _ in range(len(expected)):
+        page = await store.list_audio_segments(
+            feed_ids=feed_ids, limit=2, next_token=next_token, order=order
+        )
+        seen.extend(s.id for s in page.segments)
+        next_token = page.next_token
+        if next_token is None:
+            break
+
+    assert seen == expected
+
+
 async def test_flag_transcript(
     db_pool: asyncpg.Pool, store: AudioSegmentStore
 ) -> None:
