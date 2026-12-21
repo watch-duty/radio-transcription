@@ -352,7 +352,7 @@ class TestAudioSegmentStore(unittest.IsolatedAsyncioTestCase):
             (True, SortOrder.ASC, q.LIST_ALERT_AUDIO_SEGMENTS_ASC_SQL),
         ]
         for is_alert, order, expected_sql in cases:
-            with self.subTest(is_alert=is_alert, order=order):
+            with self.subTest(is_alert=is_alert, order=order.value):
                 self.pool.fetch.reset_mock()
                 await self.store.list_audio_segments(
                     [str(_FEED_ID)], order=order, is_alert=is_alert
