@@ -40,17 +40,16 @@ _LIST_AUDIO_SEGMENTS_FILTERS = """
                   AND data->>'text' ILIKE '%' || $8 || '%'
             ))"""
 
-# matched_segments has two branches; exactly one returns rows.
+# Two branches; exactly one returns rows.
 #
 # Feed-filtered ($1 not NULL): one ordered, LIMITed walk of
 # idx_audio_segments_feed_pagination per distinct feed, merged into a top-N.
 # `feed_id = ANY($1)` cannot use that index for ordering, so it read and sorted
 # every matching row on every page.
 #
-# Unfiltered ($1 NULL): an ordered walk of idx_audio_segments_end_timestamp.
-# unnest(NULL) yields no rows, so the first branch is empty in this case.
-_BASE_LIST_AUDIO_SEGMENTS_SQL = """
-WITH matched_segments AS (
+# Unfiltered ($1 NULL): a plain scan and top-N sort. unnest(NULL) yields no
+# rows, so the first branch is empty in this case.
+_MATCH_BY_FEED_WALK_SQL = """
     (
         SELECT seg.*
         FROM (
@@ -75,7 +74,21 @@ WITH matched_segments AS (
         LIMIT $7
     )
     ORDER BY end_timestamp {direction}, id {direction}
-    LIMIT $7
+    LIMIT $7"""
+
+# For is_alert=true only. Alerts are rare, so the per-feed walk rarely fills
+# its LIMIT and ends up probing annotations once per segment in the feed.
+# Without the LATERAL LIMIT, Postgres hashes the alert ids once instead.
+_MATCH_ALERTS_SQL = """
+    SELECT {columns}
+    FROM audio_segments s
+    WHERE ($1::uuid[] IS NULL OR s.feed_id = ANY($1))
+      AND {filters}
+    ORDER BY s.end_timestamp {direction}, s.id {direction}
+    LIMIT $7"""
+
+_BASE_LIST_AUDIO_SEGMENTS_SQL = """
+WITH matched_segments AS ({matched_segments}
 )
 SELECT
     ms.*,
@@ -100,17 +113,34 @@ ORDER BY ms.end_timestamp {direction}, ms.id {direction}
 """
 
 
-def _build_list_audio_segments_sql(operator: str, direction: str) -> str:
+def _build_list_audio_segments_sql(
+    matched_segments: str, operator: str, direction: str
+) -> str:
     return _BASE_LIST_AUDIO_SEGMENTS_SQL.format(
-        columns=_LIST_AUDIO_SEGMENTS_COLUMNS,
-        filters=_LIST_AUDIO_SEGMENTS_FILTERS.format(operator=operator),
+        matched_segments=matched_segments.format(
+            columns=_LIST_AUDIO_SEGMENTS_COLUMNS,
+            filters=_LIST_AUDIO_SEGMENTS_FILTERS.format(operator=operator),
+            direction=direction,
+        ),
         direction=direction,
     )
 
 
-LIST_AUDIO_SEGMENTS_DESC_SQL = _build_list_audio_segments_sql("<", "DESC")
+LIST_AUDIO_SEGMENTS_DESC_SQL = _build_list_audio_segments_sql(
+    _MATCH_BY_FEED_WALK_SQL, "<", "DESC"
+)
 
-LIST_AUDIO_SEGMENTS_ASC_SQL = _build_list_audio_segments_sql(">", "ASC")
+LIST_AUDIO_SEGMENTS_ASC_SQL = _build_list_audio_segments_sql(
+    _MATCH_BY_FEED_WALK_SQL, ">", "ASC"
+)
+
+LIST_ALERT_AUDIO_SEGMENTS_DESC_SQL = _build_list_audio_segments_sql(
+    _MATCH_ALERTS_SQL, "<", "DESC"
+)
+
+LIST_ALERT_AUDIO_SEGMENTS_ASC_SQL = _build_list_audio_segments_sql(
+    _MATCH_ALERTS_SQL, ">", "ASC"
+)
 
 ADD_ANNOTATION_SQL = """
 INSERT INTO annotations (audio_segment_id, type, data)

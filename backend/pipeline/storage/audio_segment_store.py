@@ -220,11 +220,18 @@ class AudioSegmentStore:
             cursor_ts, cursor_uid = decode_cursor(next_token)
 
         is_asc = order == SortOrder.ASC
-        sql_query = (
-            audio_segment_queries.LIST_AUDIO_SEGMENTS_ASC_SQL
-            if is_asc
-            else audio_segment_queries.LIST_AUDIO_SEGMENTS_DESC_SQL
-        )
+        if is_alert:
+            sql_query = (
+                audio_segment_queries.LIST_ALERT_AUDIO_SEGMENTS_ASC_SQL
+                if is_asc
+                else audio_segment_queries.LIST_ALERT_AUDIO_SEGMENTS_DESC_SQL
+            )
+        else:
+            sql_query = (
+                audio_segment_queries.LIST_AUDIO_SEGMENTS_ASC_SQL
+                if is_asc
+                else audio_segment_queries.LIST_AUDIO_SEGMENTS_DESC_SQL
+            )
 
         rows = await self._pool.fetch(
             sql_query,
