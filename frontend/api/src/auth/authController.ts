@@ -31,11 +31,17 @@ interface LoginResponse {
   idToken: string;
 }
 
-const client = new OAuth2Client(
-  GOOGLE_AUTH_CLIENT_ID,
-  GOOGLE_AUTH_CLIENT_SECRET,
-  'postmessage'
-);
+function createOAuthClient(): OAuth2Client {
+  return new OAuth2Client(
+    GOOGLE_AUTH_CLIENT_ID,
+    GOOGLE_AUTH_CLIENT_SECRET,
+    'postmessage'
+  );
+}
+
+// Shared only for code exchange: getToken() does not store credentials on the
+// client. Anything that calls setCredentials() must use its own client.
+const client = createOAuthClient();
 
 function setRefreshTokenCookie(
   res: express.Response,
@@ -105,8 +111,13 @@ export class AuthController extends Controller {
     }
 
     try {
-      client.setCredentials({ refresh_token: refreshToken });
-      const res = await client.refreshAccessToken();
+      // One client per request. OAuth2Client keeps credentials on the
+      // instance, and refreshAccessToken() re-reads refresh_token after its
+      // network call, so a shared client can hand one user's refresh token
+      // to another user's concurrent request (and into their cookie).
+      const refreshClient = createOAuthClient();
+      refreshClient.setCredentials({ refresh_token: refreshToken });
+      const res = await refreshClient.refreshAccessToken();
 
       if (!res.credentials.id_token) {
         throw new HttpError(400, 'Failed to refresh ID token');
