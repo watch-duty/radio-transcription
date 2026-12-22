@@ -3166,7 +3166,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "apache-beam", extras = ["gcp"], specifier = ">=2.75.0" },
+    { name = "apache-beam", extras = ["gcp"], specifier = ">=2.78.0" },
     { name = "av", specifier = ">=17.1.0" },
     { name = "betterproto", specifier = ">=2.0.0b6" },
     { name = "crcmod", specifier = ">=1.7" },
