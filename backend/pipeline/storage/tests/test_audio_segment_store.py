@@ -8,6 +8,7 @@ import asyncpg
 
 from backend.pipeline.storage import audio_segment_queries
 from backend.pipeline.storage.audio_segment_store import AudioSegmentStore
+from backend.pipeline.storage.pagination_utils import SortOrder
 from backend.pipeline.storage.tests.connection_util import make_mock_pool
 from backend.services.audio_segments.models import (
     AnnotationType,
@@ -339,6 +340,26 @@ class TestAudioSegmentStore(unittest.IsolatedAsyncioTestCase):
             101,
             "search term",
         )
+
+    async def test_list_audio_segments_query_by_alert_filter(self) -> None:
+        q = audio_segment_queries
+        cases = [
+            (None, SortOrder.DESC, q.LIST_AUDIO_SEGMENTS_DESC_SQL),
+            (None, SortOrder.ASC, q.LIST_AUDIO_SEGMENTS_ASC_SQL),
+            (False, SortOrder.DESC, q.LIST_AUDIO_SEGMENTS_DESC_SQL),
+            (False, SortOrder.ASC, q.LIST_AUDIO_SEGMENTS_ASC_SQL),
+            (True, SortOrder.DESC, q.LIST_ALERT_AUDIO_SEGMENTS_DESC_SQL),
+            (True, SortOrder.ASC, q.LIST_ALERT_AUDIO_SEGMENTS_ASC_SQL),
+        ]
+        for is_alert, order, expected_sql in cases:
+            with self.subTest(is_alert=is_alert, order=order.value):
+                self.pool.fetch.reset_mock()
+                await self.store.list_audio_segments(
+                    [str(_FEED_ID)], order=order, is_alert=is_alert
+                )
+                self.assertEqual(
+                    self.pool.fetch.call_args.args[0], expected_sql
+                )
 
 
 if __name__ == "__main__":
