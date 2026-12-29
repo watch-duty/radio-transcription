@@ -109,6 +109,8 @@ export function TranscriptView({
     currentAudioRef,
     togglePlay,
     stop: stopPlayback,
+    needsUserGesture,
+    playFromGesture,
   } = useAudioPlayback({
     audioSegmentsRef,
     rawAudioSegmentsRef,
@@ -515,6 +517,11 @@ export function TranscriptView({
   };
 
   const handleTogglePlayPause = () => {
+    // While a clip is held the button shows play, so a press starts the clip instead of pausing.
+    if (needsUserGesture) {
+      playFromGesture();
+      return;
+    }
     if (playbackIntent === 'playing') {
       setPlaybackIntent('paused');
       if (isAudioPlaying && currentlyPlayingSegmentId) {
@@ -706,7 +713,7 @@ export function TranscriptView({
       >
         <AudioControl
           sx={{ flex: 1, mb: 0 }}
-          isAudioPlaying={playbackIntent === 'playing'}
+          isAudioPlaying={playbackIntent === 'playing' && !needsUserGesture}
           onTogglePlayPause={handleTogglePlayPause}
           onSkipToNext={skipToNext}
           onSkipToPrevious={skipToPrevious}
