@@ -169,8 +169,16 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, 'userActivation');
   Reflect.deleteProperty(navigator, 'audioSession');
 });
+
+function setUserActivation(isActive: boolean) {
+  Object.defineProperty(navigator, 'userActivation', {
+    value: { isActive, hasBeenActive: isActive },
+    configurable: true,
+  });
+}
 
 describe('createAudioContext', () => {
   it('declares a playback audio session so the iOS silent switch does not mute it', () => {
@@ -213,6 +221,52 @@ describe('WebAudioPlayer', () => {
 
     lastContext.resume.mockClear();
     player.resume();
+    expect(lastContext.resume).not.toHaveBeenCalled();
+  });
+
+  it('can play when the context is running', () => {
+    const player = new WebAudioPlayer(new AudioContext());
+    lastContext.state = 'running';
+    setUserActivation(false);
+
+    expect(player.canPlay()).toBe(true);
+  });
+
+  it('can play a suspended context inside a user gesture', () => {
+    const player = new WebAudioPlayer(new AudioContext());
+    setUserActivation(true);
+
+    expect(player.canPlay()).toBe(true);
+  });
+
+  it('cannot play a suspended context outside a user gesture', () => {
+    const player = new WebAudioPlayer(new AudioContext());
+    setUserActivation(false);
+
+    expect(player.canPlay()).toBe(false);
+  });
+
+  it('assumes it can play where the User Activation API is missing', () => {
+    const player = new WebAudioPlayer(new AudioContext());
+
+    expect(player.canPlay()).toBe(true);
+  });
+
+  it('resumes a suspended context to wait for it to run', async () => {
+    const player = new WebAudioPlayer(new AudioContext());
+
+    await player.whenRunning();
+
+    expect(lastContext.resume).toHaveBeenCalledTimes(1);
+    expect(lastContext.state).toBe('running');
+  });
+
+  it('resolves at once for a running context', async () => {
+    const player = new WebAudioPlayer(new AudioContext());
+    lastContext.state = 'running';
+
+    await player.whenRunning();
+
     expect(lastContext.resume).not.toHaveBeenCalled();
   });
 

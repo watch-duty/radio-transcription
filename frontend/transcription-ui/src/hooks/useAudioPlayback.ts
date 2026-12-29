@@ -41,6 +41,10 @@ interface UseAudioPlayback {
     initialSeekTime?: number
   ) => void;
   stop: () => void;
+  // True while a clip is loaded but the browser won't start audio until the user taps.
+  needsUserGesture: boolean;
+  // Starts the held clip, and must be called synchronously from a user gesture handler or the browser keeps the context suspended.
+  playFromGesture: () => void;
 }
 
 // Owns the Web Audio engine plumbing — the shared AudioContext, the player, and
@@ -87,6 +91,7 @@ export function useAudioPlayback({
     string | null
   >(null);
   const [isAudioPlaying, setIsAudioPlaying] = useState(false);
+  const [needsUserGesture, setNeedsUserGesture] = useState(false);
 
   // Mutable refs to keep state fresh and avoid stale closures in audio event listeners
   const currentlyPlayingSegmentIdRef = useRef<string | null>(null);
@@ -172,7 +177,24 @@ export function useAudioPlayback({
         newAudio ||
         initialSeekTime !== undefined
       ) {
-        currentAudio.current.play();
+        if (player.canPlay()) {
+          setNeedsUserGesture(false);
+          currentAudio.current.play();
+        } else {
+          // Playing now would advance the clip silently, as on iOS Safari when a feed link autoplays on page load.
+          // Hold it until the context runs, either on its own where autoplay is allowed or after a tap.
+          setNeedsUserGesture(true);
+          const heldAudio = currentAudio.current;
+          player
+            .whenRunning()
+            .then(() => {
+              if (currentAudio.current !== heldAudio) return;
+              setNeedsUserGesture(false);
+              heldAudio.play();
+            })
+            // A rejected resume leaves the clip held so the user can still start it with the play button.
+            .catch(() => {});
+        }
       } else {
         currentAudio.current.pause();
       }
@@ -189,6 +211,12 @@ export function useAudioPlayback({
     // reaches onPause — own the transition here so playback state clears.
     setIsAudioPlaying(false);
     isAudioPlayingRef.current = false;
+    setNeedsUserGesture(false);
+  }, []);
+
+  const playFromGesture = useCallback(() => {
+    setNeedsUserGesture(false);
+    currentAudio.current?.play();
   }, []);
 
   return {
@@ -197,5 +225,7 @@ export function useAudioPlayback({
     currentAudioRef: currentAudio,
     togglePlay,
     stop,
+    needsUserGesture,
+    playFromGesture,
   };
 }

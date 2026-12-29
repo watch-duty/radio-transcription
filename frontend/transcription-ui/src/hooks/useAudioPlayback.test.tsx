@@ -10,6 +10,8 @@ import { type RenderableAudioSegment } from './useConsolidatedAudioSegments';
 const engineMock = vi.hoisted(() => ({
   contextCreated: 0,
   playersCreated: 0,
+  canPlay: true,
+  whenRunning: Promise.resolve(),
   resumeSpy: vi.fn(),
   stopSpy: vi.fn(),
   closeSpy: vi.fn(() => Promise.resolve()),
@@ -40,6 +42,12 @@ vi.mock('../audio/WebAudioPlayer', () => ({
     }
     resume() {
       engineMock.resumeSpy();
+    }
+    canPlay() {
+      return engineMock.canPlay;
+    }
+    whenRunning() {
+      return engineMock.whenRunning;
     }
     setVolumeDb(db: number) {
       engineMock.setVolumeDbSpy(db);
@@ -117,6 +125,8 @@ describe('useAudioPlayback', () => {
   beforeEach(() => {
     engineMock.contextCreated = 0;
     engineMock.playersCreated = 0;
+    engineMock.canPlay = true;
+    engineMock.whenRunning = Promise.resolve();
     engineMock.lastSrc = null;
     engineMock.lastCallbacks = null;
     vi.clearAllMocks();
@@ -262,5 +272,103 @@ describe('useAudioPlayback', () => {
     expect(engineMock.setCurrentTimeSpy).toHaveBeenCalledWith(3.5);
     expect(result.current.isAudioPlaying).toBe(true);
     expect(result.current.currentlyPlayingSegmentId).toBe('a');
+  });
+
+  describe('when the browser blocks audio', () => {
+    beforeEach(() => {
+      engineMock.canPlay = false;
+      engineMock.whenRunning = new Promise<void>(() => {});
+    });
+
+    it('loads the clip but holds playback until a user gesture', () => {
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+
+      expect(engineMock.lastSrc).toBe('resolved://a.m4a');
+      expect(result.current.currentlyPlayingSegmentId).toBe('a');
+      expect(engineMock.playSpy).not.toHaveBeenCalled();
+      expect(result.current.isAudioPlaying).toBe(false);
+      expect(result.current.needsUserGesture).toBe(true);
+    });
+
+    it('plays the held clip from a gesture', () => {
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      act(() => result.current.playFromGesture());
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.isAudioPlaying).toBe(true);
+      expect(result.current.needsUserGesture).toBe(false);
+    });
+
+    it('plays the held clip once the context starts on its own', async () => {
+      let markRunning = () => {};
+      engineMock.whenRunning = new Promise<void>((resolve) => {
+        markRunning = () => resolve();
+      });
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      await act(async () => markRunning());
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.needsUserGesture).toBe(false);
+    });
+
+    it('does not play a held clip that was replaced before the context started', async () => {
+      let markRunning = () => {};
+      engineMock.whenRunning = new Promise<void>((resolve) => {
+        markRunning = () => resolve();
+      });
+      const { result } = renderPlayback([makeSegment('a'), makeSegment('b')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      act(() => result.current.togglePlay('b', 'b.m4a'));
+      await act(async () => markRunning());
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.currentlyPlayingSegmentId).toBe('b');
+    });
+
+    it('plays directly once a gesture allows it', () => {
+      const { result } = renderPlayback([makeSegment('a'), makeSegment('b')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      engineMock.canPlay = true;
+      act(() => result.current.togglePlay('b', 'b.m4a'));
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.needsUserGesture).toBe(false);
+    });
+
+    it('plays the held clip when its own segment is tapped', () => {
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      engineMock.canPlay = true;
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(engineMock.pauseSpy).not.toHaveBeenCalled();
+      expect(result.current.isAudioPlaying).toBe(true);
+      expect(result.current.needsUserGesture).toBe(false);
+    });
+
+    it('stop() clears the held clip so a later context start does not play it', async () => {
+      let markRunning = () => {};
+      engineMock.whenRunning = new Promise<void>((resolve) => {
+        markRunning = () => resolve();
+      });
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      act(() => result.current.stop());
+      await act(async () => markRunning());
+
+      expect(result.current.needsUserGesture).toBe(false);
+      expect(engineMock.playSpy).not.toHaveBeenCalled();
+    });
   });
 });

@@ -183,6 +183,7 @@ vi.mock('@wavesurfer/react', () => ({
 }));
 
 const audioEngineMock = vi.hoisted(() => ({
+  canPlay: true,
   playSpy: vi.fn(),
   lastSrc: null as string | null,
   lastSeekTime: null as number | null,
@@ -200,6 +201,13 @@ vi.mock('../../audio/WebAudioPlayer', async (importOriginal) => ({
   createAudioContext: () => ({ close: () => Promise.resolve() }),
   WebAudioPlayer: class {
     resume() {}
+    canPlay() {
+      return audioEngineMock.canPlay;
+    }
+    // A blocked context stays suspended until the user taps.
+    whenRunning() {
+      return new Promise<void>(() => {});
+    }
     setVolumeDb() {}
     setPan() {}
     setSpeed() {}
@@ -277,6 +285,7 @@ describe('TranscriptView', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    audioEngineMock.canPlay = true;
     mockHandleError.mockClear();
     // Default mock for listAudioSegments to prevent errors on mount
     vi.mocked(listAudioSegments).mockResolvedValue({
@@ -1253,6 +1262,31 @@ describe('TranscriptView', () => {
 
     // Since it was paused mid-way, the audio source should not have changed
     expect(audioEngineMock.lastSrc).toContain('gs:://foo.m4a');
+  });
+
+  it('shows play and holds autoplay until the global play button is pressed when the browser blocks audio', async () => {
+    audioEngineMock.canPlay = false;
+    const playSpy = audioEngineMock.playSpy;
+    vi.mocked(listAudioSegments).mockResolvedValue({
+      segments: mockAudioSegments,
+      nextToken: undefined,
+    });
+
+    renderTranscriptView(
+      <TranscriptView onError={mockHandleError} triggerSnackbar={vi.fn()} />,
+      { initialEntries: ['/?feedId=feed123'] }
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Hello')).toBeTruthy();
+    });
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(screen.queryAllByLabelText('pause')).toHaveLength(0);
+
+    fireEvent.click(screen.getAllByLabelText('play')[0]);
+
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByLabelText('pause')[0]).toBeInTheDocument();
   });
 
   it('should stop playing when advancing past the end of the last segment, and rewind from the end back into the segment', async () => {

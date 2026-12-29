@@ -114,6 +114,28 @@ export class WebAudioPlayer {
     }
   }
 
+  /**
+   * Whether `play()` would be audible now.
+   * Browsers that block autoplay, iOS Safari included, keep a context suspended until it is resumed inside a user gesture.
+   * On iOS a clip played into a suspended context still advances, with no sound and no error.
+   * Without the User Activation API this assumes playback is allowed.
+   */
+  canPlay(): boolean {
+    return (
+      this.context.state === 'running' ||
+      navigator.userActivation?.isActive !== false
+    );
+  }
+
+  /**
+   * Resolves once the context is running.
+   * A browser that blocks the resume leaves the promise pending until a later gesture allows it.
+   */
+  whenRunning(): Promise<void> {
+    if (this.context.state === 'running') return Promise.resolve();
+    return this.context.resume();
+  }
+
   setVolumeDb(db: number): void {
     this.gain.gain.linearRampToValueAtTime(
       dbToGain(db),
