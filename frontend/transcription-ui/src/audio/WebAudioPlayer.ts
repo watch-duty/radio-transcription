@@ -8,6 +8,11 @@ declare global {
   interface Window {
     webkitAudioContext?: typeof AudioContext;
   }
+
+  // WebKit's Audio Session API, not yet in TypeScript's DOM lib.
+  interface Navigator {
+    audioSession?: { type: string };
+  }
 }
 
 // Below this, snap to silence instead of an inaudible-but-nonzero gain.
@@ -67,6 +72,10 @@ export function createAudioContext(): AudioContext {
   const AudioContextClass = window.AudioContext ?? window.webkitAudioContext;
   if (!AudioContextClass) {
     throw new Error('Web Audio API is not supported in this browser');
+  }
+  // iOS mutes Web Audio under the ring/silent switch unless the page declares itself a media player.
+  if (navigator.audioSession) {
+    navigator.audioSession.type = 'playback';
   }
   return new AudioContextClass();
 }

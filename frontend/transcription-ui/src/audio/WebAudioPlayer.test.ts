@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   WebAudioPlayer,
+  createAudioContext,
   dbToGain,
   formatVolumeDb,
   gainToDb,
@@ -168,6 +169,25 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(navigator, 'audioSession');
+});
+
+describe('createAudioContext', () => {
+  it('declares a playback audio session so the iOS silent switch does not mute it', () => {
+    const audioSession = { type: 'auto' };
+    Object.defineProperty(navigator, 'audioSession', {
+      value: audioSession,
+      configurable: true,
+    });
+
+    createAudioContext();
+
+    expect(audioSession.type).toBe('playback');
+  });
+
+  it('creates a context where the Audio Session API is missing', () => {
+    expect(createAudioContext()).toBe(lastContext);
+  });
 });
 
 describe('WebAudioPlayer', () => {
