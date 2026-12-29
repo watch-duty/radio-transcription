@@ -96,6 +96,8 @@ export function useAudioPlayback({
   // Mutable refs to keep state fresh and avoid stale closures in audio event listeners
   const currentlyPlayingSegmentIdRef = useRef<string | null>(null);
   const isAudioPlayingRef = useRef(false);
+  // Bumped by every play, pause, or stop so a pending hold only fires if nothing has happened since it was set.
+  const holdTokenRef = useRef(0);
 
   useEffect(() => {
     currentlyPlayingSegmentIdRef.current = currentlyPlayingSegmentId;
@@ -116,6 +118,7 @@ export function useAudioPlayback({
 
   const togglePlay = useCallback(
     (segmentId: string, audioUri: string, initialSeekTime?: number) => {
+      holdTokenRef.current += 1;
       // Lazy-build on first play so the AudioContext is created inside a user gesture.
       const context = (audioContextRef.current ??= createAudioContext());
       const player = (playerRef.current ??= new WebAudioPlayer(context));
@@ -185,9 +188,12 @@ export function useAudioPlayback({
           // Hold it until the context runs, either on its own where autoplay is allowed or after a tap.
           setNeedsUserGesture(true);
           const heldAudio = currentAudio.current;
+          const holdToken = holdTokenRef.current;
           player
             .whenRunning()
             .then(() => {
+              // A later tap, pause, or stop owns playback now, so starting the clip here would override it.
+              if (holdTokenRef.current !== holdToken) return;
               if (currentAudio.current !== heldAudio) return;
               setNeedsUserGesture(false);
               heldAudio.play();
@@ -203,6 +209,7 @@ export function useAudioPlayback({
   );
 
   const stop = useCallback(() => {
+    holdTokenRef.current += 1;
     playerRef.current?.stop();
     currentAudio.current = null;
     setCurrentlyPlayingSegmentId(null);
@@ -215,6 +222,7 @@ export function useAudioPlayback({
   }, []);
 
   const playFromGesture = useCallback(() => {
+    holdTokenRef.current += 1;
     setNeedsUserGesture(false);
     currentAudio.current?.play();
   }, []);

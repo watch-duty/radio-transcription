@@ -370,5 +370,22 @@ describe('useAudioPlayback', () => {
       expect(result.current.needsUserGesture).toBe(false);
       expect(engineMock.playSpy).not.toHaveBeenCalled();
     });
+
+    it('does not restart a held clip the user played and then paused before the context started', async () => {
+      let markRunning = () => {};
+      engineMock.whenRunning = new Promise<void>((resolve) => {
+        markRunning = () => resolve();
+      });
+      const { result } = renderPlayback([makeSegment('a')]);
+
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      act(() => result.current.playFromGesture());
+      act(() => result.current.togglePlay('a', 'a.m4a'));
+      await act(async () => markRunning());
+
+      expect(engineMock.playSpy).toHaveBeenCalledTimes(1);
+      expect(engineMock.pauseSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.isAudioPlaying).toBe(false);
+    });
   });
 });
