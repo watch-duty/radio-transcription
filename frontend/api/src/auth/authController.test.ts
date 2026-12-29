@@ -182,6 +182,89 @@ describe('AuthController', () => {
       );
     });
 
+    it('does not leak refresh tokens between concurrent sessions', async () => {
+      // Model OAuth2Client: credentials live on the instance, and
+      // refreshAccessToken() re-reads refresh_token after its network call.
+      let inFlight = 0;
+      let markBothInFlight!: () => void;
+      const bothInFlight = new Promise<void>((resolve) => {
+        markBothInFlight = resolve;
+      });
+      let releaseNetwork!: () => void;
+      const network = new Promise<void>((resolve) => {
+        releaseNetwork = resolve;
+      });
+      type FakeClient = { credentials: { refresh_token?: string } };
+
+      try {
+        mockSetCredentials.mockImplementation(function (
+          this: FakeClient,
+          credentials: { refresh_token: string }
+        ) {
+          this.credentials = credentials;
+        });
+        mockRefreshAccessToken.mockImplementation(async function (
+          this: FakeClient
+        ) {
+          const sent = this.credentials.refresh_token;
+          inFlight += 1;
+          if (inFlight === 2) {
+            markBothInFlight();
+          }
+          await network;
+          return {
+            credentials: {
+              id_token: `id_for_${sent}`,
+              refresh_token: this.credentials.refresh_token,
+            },
+          };
+        });
+
+        const makeReq = (
+          refreshToken: string,
+          cookie: ReturnType<typeof vi.fn>
+        ) =>
+          ({
+            cookies: { refresh_token: refreshToken },
+            res: { cookie },
+          }) as unknown as express.Request;
+        const cookieA = vi.fn();
+        const cookieB = vi.fn();
+
+        const pendingA = new AuthController().refresh(
+          makeReq('refresh_a', cookieA)
+        );
+        const pendingB = new AuthController().refresh(
+          makeReq('refresh_b', cookieB)
+        );
+        // Both refreshes must be suspended inside the network call before it
+        // completes, or the test would not exercise the overlap. Racing the
+        // pending requests fails fast if either rejects first.
+        await Promise.race([bothInFlight, pendingA, pendingB]);
+        expect(inFlight).toBe(2);
+
+        releaseNetwork();
+        const [resultA, resultB] = await Promise.all([pendingA, pendingB]);
+
+        expect(resultA).toEqual({ idToken: 'id_for_refresh_a' });
+        expect(resultB).toEqual({ idToken: 'id_for_refresh_b' });
+        expect(cookieA).toHaveBeenCalledWith(
+          'refresh_token',
+          'refresh_a',
+          expect.anything()
+        );
+        expect(cookieB).toHaveBeenCalledWith(
+          'refresh_token',
+          'refresh_b',
+          expect.anything()
+        );
+      } finally {
+        releaseNetwork();
+        mockSetCredentials.mockReset();
+        mockRefreshAccessToken.mockReset();
+      }
+    });
+
     it('should throw 401 if no refresh token exists in session cookies', async () => {
       const controller = new AuthController();
       const mockReq = {
