@@ -116,6 +116,13 @@ def _is_tuned_model(model: str) -> bool:
     return "/endpoints/" in model
 
 
+def _is_unrecognized_finish_reason(reason_name: str) -> bool:
+    """Return whether the SDK fabricated this member for an unknown value."""
+    # CaseInSensitiveEnum._missing_ builds a placeholder for API values the
+    # installed SDK doesn't define, and it never joins __members__.
+    return reason_name not in types.FinishReason.__members__
+
+
 def _response_text(response: types.GenerateContentResponse) -> str:
     """Return the same first-candidate text consumed by the transcriber."""
     if not response.candidates:
@@ -471,7 +478,8 @@ class GeminiTranscriber(base.Transcriber):
                 GeminiTransientTranscriptionError,
                 GeminiNoCandidatesError,
             ) as e:
-                # Caught finish_reason=None, empty candidates, or SFT-empty:
+                # Caught finish_reason=None, unrecognized finish reasons,
+                # empty candidates, or SFT-empty:
                 # these are transient model issues we want to retry.
                 last_exception = e
             except GeminiOtherFinishReasonError as e:
@@ -717,6 +725,28 @@ class GeminiTranscriber(base.Transcriber):
                 f"Finish Message: {finish_msg}. (Response ID: {response_id})"
             )
             raise GeminiOtherFinishReasonError(
+                msg, finish_reason=candidate.finish_reason
+            )
+
+        # Reasons the installed SDK doesn't define are new API values, not known
+        # permanent failures.
+        # Retry them and allow fallback instead of dropping the segment.
+        if _is_unrecognized_finish_reason(reason_str):
+            finish_msg = candidate.finish_message or "No finish message"
+            logger.warning(
+                "Gemini response finished with retryable reason: %s. "
+                "Finish Message: %s. Response ID: %s, Headers: %s",
+                reason_str,
+                finish_msg,
+                response_id,
+                headers,
+            )
+            msg = (
+                "Gemini response finished with retryable reason: "
+                f"{reason_str}. Finish Message: {finish_msg}. "
+                f"(Response ID: {response_id})"
+            )
+            raise GeminiTransientTranscriptionError(
                 msg, finish_reason=candidate.finish_reason
             )
 

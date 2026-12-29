@@ -10,6 +10,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from backend.pipeline.common.exceptions import (
+    InvalidFinishReasonError,
     PartialTranscriptionError,
 )
 from backend.pipeline.transcription.enums import (
@@ -1084,6 +1085,128 @@ class TestGeminiTranscriber(unittest.IsolatedAsyncioTestCase):
                     audio_data=b"\x00" * 100,
                     duration_ms=1000,
                 )
+
+    async def test_gemini_transcriber_tuned_unrecognized_reason_falls_back(
+        self,
+    ) -> None:
+        """Retries an SDK-unknown finish reason, then falls back."""
+        # ensure MALFORMED_RESPONSE hasn't been added to the ENUMs (e.g. sdk update)
+        self.assertNotIn(
+            "MALFORMED_RESPONSE",
+            types.FinishReason.__members__,
+            "google-genai now defines MALFORMED_RESPONSE, so it is no longer "
+            "retried as unrecognized and would be dropped. "
+            "Handle it explicitly as transient in gemini._parse_response.",
+        )
+
+        with self.assertWarns(UserWarning):
+            unknown_reason = types.FinishReason("MALFORMED_RESPONSE")
+        with (
+            patch(
+                "backend.pipeline.transcription.transcribers.gemini.genai.Client"
+            ) as mock_client_cls,
+            patch(
+                "backend.pipeline.transcription.transcribers.gemini.asyncio.sleep"
+            ),
+        ):
+            mock_client_instance = MagicMock()
+            mock_client_cls.return_value = mock_client_instance
+
+            tuned_response = MagicMock(
+                candidates=[
+                    MagicMock(
+                        finish_reason=unknown_reason,
+                        finish_message=None,
+                        content=None,
+                    )
+                ],
+                response_id="tuned-malformed-id",
+            )
+            fallback_response = MagicMock(
+                candidates=[
+                    MagicMock(
+                        finish_reason=types.FinishReason.STOP,
+                        content=MagicMock(parts=[MagicMock(text="Engine 5")]),
+                    )
+                ],
+                response_id="fallback-success-id",
+            )
+            mock_client_instance.aio.models.generate_content = AsyncMock(
+                side_effect=[
+                    tuned_response,
+                    tuned_response,
+                    tuned_response,
+                    fallback_response,
+                ]
+            )
+
+            transcriber = get_transcriber(
+                TranscriberType.GEMINI,
+                "test-project",
+                '{"model": "projects/123/locations/us/endpoints/456", '
+                '"location": "us-central1"}',
+            )
+            transcriber.setup()
+
+            result = await transcriber.transcribe(
+                audio_data=b"\x00" * 100,
+                duration_ms=1000,
+            )
+
+            self.assertEqual(result, "Engine 5")
+            calls = (
+                mock_client_instance.aio.models.generate_content.call_args_list
+            )
+            self.assertEqual(
+                [c.kwargs["model"] for c in calls],
+                [
+                    "projects/123/locations/us/endpoints/456",
+                    "projects/123/locations/us/endpoints/456",
+                    "projects/123/locations/us/endpoints/456",
+                    DEFAULT_GEMINI_MODEL,
+                ],
+            )
+
+    async def test_gemini_transcriber_known_invalid_reason_not_retried(
+        self,
+    ) -> None:
+        """Known non-valid finish reasons still fail without retry."""
+        with patch(
+            "backend.pipeline.transcription.transcribers.gemini.genai.Client"
+        ) as mock_client_cls:
+            mock_client_instance = MagicMock()
+            mock_client_cls.return_value = mock_client_instance
+
+            mock_response = MagicMock(
+                candidates=[
+                    MagicMock(
+                        finish_reason=types.FinishReason.LANGUAGE,
+                        finish_message=None,
+                        content=None,
+                    )
+                ],
+                response_id="tuned-language-id",
+            )
+            mock_client_instance.aio.models.generate_content = AsyncMock(
+                return_value=mock_response
+            )
+
+            transcriber = get_transcriber(
+                TranscriberType.GEMINI,
+                "test-project",
+                '{"model": "projects/123/locations/us/endpoints/456", '
+                '"location": "us-central1"}',
+            )
+            transcriber.setup()
+
+            with self.assertRaises(InvalidFinishReasonError):
+                await transcriber.transcribe(
+                    audio_data=b"\x00" * 100,
+                    duration_ms=1000,
+                )
+            self.assertEqual(
+                mock_client_instance.aio.models.generate_content.call_count, 1
+            )
 
     async def test_gemini_transcriber_finish_reason_none_safety_block(
         self,

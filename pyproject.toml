@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=83.0.0"]
+requires = ["setuptools>=84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
@@ -25,9 +25,9 @@ dependencies = [
     # Dependencies for non-packaged directories (ingestion, storage, etc.)
     "uvloop>=0.21.0",
     "curl-cffi>=0.9.1",
-    "urllib3>=2.7.0",
+    "urllib3>=2.8.0",
     "google-cloud-secret-manager>=2.26.0",
-    "pyjwt>=2.13.0",
+    "pyjwt>=2.15.0",
     "tenacity>=9.1.4",
     "asyncpg>=0.29.0",
     "psycopg[binary]>=3.2.0",
